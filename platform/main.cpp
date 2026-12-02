@@ -20,10 +20,10 @@
 #include "ui_assets.h"
 #endif
 #include "input.h"
+#include "second_screen.h"
 #ifdef MINO_COLLECTION_TITLE
 #include "collection_title.h"
 #include "gameplay_widgets.h"
-#include "second_screen.h"
 #include "in_game_menu.h"
 #endif
 #ifdef MINO_LIVE_BEZELS
