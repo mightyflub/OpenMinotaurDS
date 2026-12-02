@@ -66,7 +66,19 @@ jobs:
         run: |
           mkdir -p out
           flags=(--no-daemon -PtargetAbis=arm64-v8a "-PappVersionCode=$VERSION_CODE" "-PappVersionName=$VERSION_NAME")
-          if [[ -n "$KEYSTORE_BASE64" ]]; then
+          # Report which signing secrets are empty (names only), and unset empty
+          # ones so Gradle's defaults apply (key password = keystore password).
+          for pair in ANDROID_KEYSTORE_BASE64:KEYSTORE_BASE64 \
+              ANDROID_KEYSTORE_PASSWORD:OPENMINOTAUR_SIGNING_STORE_PASSWORD \
+              ANDROID_KEY_ALIAS:OPENMINOTAUR_SIGNING_KEY_ALIAS \
+              ANDROID_KEY_PASSWORD:OPENMINOTAUR_SIGNING_KEY_PASSWORD; do
+            var="${pair#*:}"
+            if [[ -z "${!var:-}" ]]; then
+              echo "::warning::Secret ${pair%%:*} is empty or missing."
+              unset "$var"
+            fi
+          done
+          if [[ -n "${KEYSTORE_BASE64:-}" ]]; then
             keystore="$RUNNER_TEMP/release.keystore"
             ( umask 077; printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keystore" )
             # Old keytool defaults made JKS files; newer ones make PKCS12.
