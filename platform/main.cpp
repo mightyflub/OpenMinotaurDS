@@ -23,6 +23,7 @@
 #ifdef MINO_COLLECTION_TITLE
 #include "collection_title.h"
 #include "gameplay_widgets.h"
+#include "second_screen.h"
 #include "in_game_menu.h"
 #endif
 #ifdef MINO_LIVE_BEZELS
@@ -822,6 +823,19 @@ void setPaused(App &app, bool p) {
             app.core->pause(false);
     }
     app.paused = p;
+}
+
+// Lower screen of a dual-screen device (AYN Thor). For now it mirrors the
+// game's own picture; touches there are drained so they cannot pile up.
+void presentSecondScreen(App &app) {
+    second_screen::takeTouches();
+    if (!app.display.graphicsValid())
+        return;
+    const unsigned texture = app.display.gameplayTexture();
+    const int textureW = app.display.surface().width, textureH = app.display.surface().height;
+    second_screen::present([&](int width, int height) {
+        second_screen::drawTextureFit(texture, textureW, textureH, width, height);
+    });
 }
 
 bool SDLCALL lifecycleWatch(void *userdata, SDL_Event *event) {
@@ -2017,6 +2031,7 @@ int main(int argc, char **argv) {
                     screenshot.c_str());
             app.quit = true;
         }
+        presentSecondScreen(app);
         SDL_GL_SwapWindow(app.window);
         if (titleFramePeriod) {
             const Uint64 spent = SDL_GetTicksNS() - titleFrameStart;

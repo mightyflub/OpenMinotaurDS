@@ -15,6 +15,8 @@ import org.libsdl.app.SDLActivity;
 
 /** The app's only activity: SDL's activity, which loads libSDL3.so and libmain.so. */
 public class MinotaurActivity extends SDLActivity {
+    private SecondScreen secondScreen;
+
     // Touchscreen devices default to Native unless launched landscape with a pad.
     // TVs, desktop-class devices and other specialized UI modes retain Horizontal.
     public boolean usesPortableDisplayDefaults() {
@@ -57,6 +59,20 @@ public class MinotaurActivity extends SDLActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         applyImmersiveMode();
+        // SDL leaves mBrokenLibraries set when libmain.so failed to load.
+        if (!mBrokenLibraries) secondScreen = new SecondScreen(this);
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (secondScreen != null) secondScreen.start();
+    }
+
+    @Override
+    protected void onStop() {
+        if (secondScreen != null) secondScreen.stop();
+        super.onStop();
     }
 
     @Override

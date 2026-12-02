@@ -1,0 +1,95 @@
+name: Android (Thor build)
+
+# Builds the full collection APK signed with this fork's own key, so each build
+# installs over the previous one. versionCode = 10000 + run number keeps every
+# build newer than the last and above upstream's numbering.
+
+on:
+  push:
+    branches: [main, 'claude/**']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: thor-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: libsdl-org/SDL
+          ref: release-3.2.24
+          path: third_party/SDL3
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Android SDK components
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
+      - name: Work out version
+        id: version
+        run: |
+          base="$(sed -n 's/^project(OpenMinotaur VERSION \([0-9.]*\) .*/\1/p' CMakeLists.txt)"
+          echo "code=$((10000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_OUTPUT"
+          echo "name=$base-thor.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+      - name: Build APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          OPENMINOTAUR_SIGNING_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          OPENMINOTAUR_SIGNING_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          OPENMINOTAUR_SIGNING_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+        run: |
+          mkdir -p out
+          flags=(--no-daemon -PtargetAbis=arm64-v8a "-PappVersionCode=$VERSION_CODE" "-PappVersionName=$VERSION_NAME")
+          if [[ -n "$KEYSTORE_BASE64" ]]; then
+            keystore="$RUNNER_TEMP/release.keystore"
+            ( umask 077; printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keystore" )
+            # Old keytool defaults made JKS files; newer ones make PKCS12.
+            if [[ "$(head -c 4 "$keystore" | od -An -tx1 | tr -d ' \n')" == feedfeed ]]; then
+              export OPENMINOTAUR_SIGNING_STORE_TYPE=JKS
+            fi
+            export OPENMINOTAUR_SIGNING_STORE_FILE="$keystore"
+            (cd android && bash ./gradlew assembleRelease "${flags[@]}")
+            rm -f "$keystore"
+            apk=(android/app/build/outputs/apk/release/*.apk)
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "${apk[0]}" | grep 'SHA-256'
+            cp "${apk[0]}" "out/Minotaur-$VERSION_NAME.apk"
+          else
+            echo "::warning::Signing secrets are not set, so this is a debug build that won't update a signed install."
+            (cd android && bash ./gradlew assembleDebug "${flags[@]}")
+            apk=(android/app/build/outputs/apk/debug/*.apk)
+            cp "${apk[0]}" "out/Minotaur-$VERSION_NAME-debug.apk"
+          fi
+          (cd out && sha256sum *.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Minotaur-${{ steps.version.outputs.name }}
+          path: out/*
+          if-no-files-found: error
+          compression-level: 0
+      - name: Publish pre-release from main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.version.outputs.name }}
+        run: |
+          gh release create "v$NAME" out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Minotaur $NAME" --notes "Automatic build from main. Install over the previous build to update." \
+            --prerelease

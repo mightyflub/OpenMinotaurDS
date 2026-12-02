@@ -180,7 +180,7 @@ target_link_libraries(mino_launcher PUBLIC mino_shared mino_cores mino_glad SDL3
 
 set(PLATFORM_SOURCES
     platform/main.cpp platform/display.cpp platform/input.cpp
-    platform/settings.cpp platform/suspend_slots.cpp)
+    platform/settings.cpp platform/suspend_slots.cpp platform/second_screen.cpp)
 
 if(BUILD_TESTING AND NOT ANDROID)
     find_package(Threads REQUIRED)
@@ -214,6 +214,8 @@ target_link_libraries(mino_options_checks PRIVATE SDL3::SDL3)
 if(ANDROID)
     # SDL's Android Java glue loads libmain.so
     add_library(main SHARED ${PLATFORM_SOURCES})
+    # The second-screen surface (platform/second_screen.cpp) uses EGL directly.
+    target_link_libraries(main PRIVATE EGL android)
     set(APP_TARGET main)
 else()
     add_executable(minotaur ${PLATFORM_SOURCES})
