@@ -15,8 +15,8 @@
 namespace mino::second_screen {
 namespace {
 
-std::mutex lock;                     // guards everything below
-ANativeWindow *window = nullptr;     // the Presentation's surface, if any
+std::mutex lock;                 // guards everything below
+ANativeWindow *window = nullptr; // the Presentation's surface, if any
 EGLDisplay surfaceDisplay = EGL_NO_DISPLAY;
 EGLSurface surface = EGL_NO_SURFACE; // EGL surface created for window
 EGLint surfaceConfigId = 0;
@@ -223,8 +223,10 @@ void drawTextureFit(unsigned texture, int textureW, int textureH, int width, int
 
 using namespace mino::second_screen;
 
-extern "C" JNIEXPORT void JNICALL Java_org_minotaurport_collection_SecondScreen_nativeSurfaceChanged(
-    JNIEnv *env, jclass, jobject javaSurface, jint, jint) {
+extern "C" JNIEXPORT void JNICALL
+Java_org_minotaurport_collection_SecondScreen_nativeSurfaceChanged(JNIEnv *env, jclass,
+                                                                   jobject javaSurface, jint,
+                                                                   jint) {
     ANativeWindow *next = javaSurface ? ANativeWindow_fromSurface(env, javaSurface) : nullptr;
     std::lock_guard<std::mutex> guard(lock);
     if (next && next == window) {

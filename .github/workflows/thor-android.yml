@@ -39,8 +39,16 @@ jobs:
           python-version: '3.12'
       - name: Install Android SDK components
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
+          # The NDK download is large and occasionally arrives corrupt; retry it.
+          for attempt in 1 2 3; do
+            if "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+                'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'; then
+              exit 0
+            fi
+            echo "sdkmanager failed (attempt $attempt), retrying"
+            sleep 15
+          done
+          exit 1
       - name: Work out version
         id: version
         run: |
