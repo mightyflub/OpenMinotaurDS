@@ -128,6 +128,19 @@ std::vector<Launcher::OptionRow> Launcher::optionRows() const {
              "live_widgets",
              {"on", "off"}});
 #endif
+        if (dualScreen_) {
+            auto dual = get("dual_screen", "stats");
+            rows.push_back(
+                {"Dual Screen",
+                 dual == "split" ? "Tall Games"
+                 : dual == "off" ? "Off"
+                                 : "Stats & LiveSynth",
+                 dual == "split" ? "Tall games stretch across both screens. Mind the gap."
+                 : dual == "off" ? "Second screen stays dark while you play."
+                                 : "LiveWidgets and the light show move to the second screen.",
+                 "dual_screen",
+                 {"stats", "split", "off"}});
+        }
         int wp = std::clamp(std::atoi(get("wallpaper", "0").c_str()), 0, 3);
         rows.push_back(
             {"iOX Wallpaper", wallpaperNames[wp], "Change your iOS Wallpaper.", "wallpaper", {}});

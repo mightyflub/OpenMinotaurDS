@@ -52,6 +52,7 @@
 #include <cstdarg>
 #include <memory>
 #include <mutex>
+#include <array>
 #include <optional>
 #include <string>
 #include <vector>
@@ -166,6 +167,10 @@ struct App {
     bool glES = false;
     bool graphicsCheckpointed = false;
     std::atomic_bool graphicsDirty{false};
+    // Second screen (AYN Thor lower display): where the game sits on it in the
+    // tall split, or where the mirrored launcher sits, for mapping its touches.
+    std::optional<Rect> splitBottom, mirrorBottom;
+    std::array<int, 4> secondScreenKey{-1, -1, -1, -1};
 };
 
 bool HostImpl::enableMotion(bool enabled) {
@@ -571,6 +576,166 @@ bool configureGameOptions(App &app) {
     return true;
 }
 #endif
+// ------------------------------------------------- second screen ------
+// On a dual-screen device (AYN Thor) the lower display shows, during play,
+// either live stats over the LiveSynth light show, or the lower half of a
+// tall game split across both screens. Menus are mirrored there.
+enum class DualMode { Off, Stats, Split };
+
+DualMode dualMode(const App &app) {
+#ifdef MINO_STANDALONE_GAME
+    (void)app;
+    return DualMode::Split;
+#else
+    const auto mode = app.settings.get("global", "dual_screen", "stats");
+    return mode == "off" ? DualMode::Off : mode == "split" ? DualMode::Split : DualMode::Stats;
+#endif
+}
+
+bool gameActive(const App &app) {
+#ifdef MINO_STANDALONE_GAME
+    return app.core != nullptr;
+#else
+    return app.core && app.core != &app.launcher && app.gameId != "title";
+#endif
+}
+
+bool statsOnSecondScreen(const App &app) {
+    return app.splitBottom == std::nullopt && dualMode(app) == DualMode::Stats && gameActive(app) &&
+           second_screen::available();
+}
+
+// Top-screen game rectangle for the tall split (portrait games only). The game
+// is as large as the narrower screen allows and centred on the pair of
+// screens; the bottom screen shows the rest of it.
+std::optional<Rect> splitView(App &app, int width, int height, NativeFormat native,
+                              const DisplaySettings &settings) {
+    app.splitBottom.reset();
+    int bw = 0, bh = 0;
+    if (dualMode(app) != DualMode::Split || !gameActive(app) || !second_screen::size(&bw, &bh))
+        return {};
+    const auto base = displayLayout(width, height, native, settings);
+    if (base.turns != 0 || base.view.w >= base.view.h)
+        return {};
+    const double aspect = double(base.view.w) / base.view.h;
+    const int total = height + bh;
+    const int gh = std::min(total, int(std::min(width, bw) / aspect));
+    const int gw = int(std::lround(gh * aspect));
+    const int top = (total - gh) / 2;
+    if (top + gh <= height)
+        return {}; // the game would not reach the second screen
+    app.splitBottom = Rect{(bw - gw) / 2, top - height, gw, gh};
+    return Rect{(width - gw) / 2, top, gw, gh};
+}
+
+// Turn second-screen touches into touches on the main window, wherever the
+// same part of the picture is shown there.
+void forwardSecondScreenTouches(App &app) {
+    auto touches = second_screen::takeTouches();
+    int bw = 0, bh = 0, ww = 0, wh = 0;
+    const auto &from = app.splitBottom ? app.splitBottom : app.mirrorBottom;
+    if (touches.empty() || !from || from->w <= 0 || from->h <= 0 || !second_screen::size(&bw, &bh))
+        return;
+    SDL_GetWindowSizeInPixels(app.window, &ww, &wh);
+    const Rect to = app.display.viewport();
+    for (const auto &t : touches) {
+        const float u = (t.x * bw - from->x) / from->w, v = (t.y * bh - from->y) / from->h;
+        SDL_Event e{};
+        e.type = t.phase == second_screen::Touch::Down ? SDL_EVENT_FINGER_DOWN
+                 : t.phase == second_screen::Touch::Up ? SDL_EVENT_FINGER_UP
+                                                       : SDL_EVENT_FINGER_MOTION;
+        e.tfinger.fingerID = SDL_FingerID(5000 + t.id);
+        e.tfinger.x = (to.x + u * to.w) / float(std::max(1, ww));
+        e.tfinger.y = (to.y + v * to.h) / float(std::max(1, wh));
+        e.tfinger.pressure = 1;
+        e.tfinger.windowID = SDL_GetWindowID(app.window);
+        SDL_PushEvent(&e);
+    }
+}
+
+void reconfigure(App &app, bool notify);
+
+// Reconfigure when the second screen appears, resizes or changes mode.
+void trackSecondScreen(App &app) {
+    int bw = 0, bh = 0;
+    const bool available = second_screen::size(&bw, &bh);
+    const std::array<int, 4> key{available, bw, bh, int(dualMode(app))};
+#ifndef MINO_STANDALONE_GAME
+    app.launcher.setDualScreen(available);
+#endif
+    if (key == app.secondScreenKey)
+        return;
+    app.secondScreenKey = key;
+    if (app.core && !app.paused && SDL_GL_GetCurrentContext())
+        reconfigure(app, true);
+}
+
+void drawSecondScreenStats(App &app, int width, int height) {
+    // A sliver where the game would be, so the light show and the widget rails
+    // use the whole screen.
+    const auto &surface = app.display.surface();
+    const bool landscapeGame = surface.width > surface.height;
+    const Rect sliver = landscapeGame ? Rect{width / 2 - 2, height / 2 - 1, 4, 2}
+                                      : Rect{width / 2 - 1, 0, 2, height};
+    bool refresh = true;
+#ifdef MINO_LIVE_BEZELS
+    if (app.display.neonSelected() && app.bezel.available()) {
+        app.bezel.setGameplayTexture(app.display.gameplayTexture(), surface.width, surface.height);
+        // Only a dot for the light show's centre, so no seam runs down the screen.
+        app.bezel.draw(0, width, height, width / 2 - 1, height / 2 - 1, 2, 2, 0, true);
+        refresh = app.bezel.refreshedFrame();
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, width, height);
+    }
+#endif
+#ifdef MINO_COLLECTION_TITLE
+    if (app.widgetGame)
+        app.gameplayWidgets.draw(*app.widgetGame, *app.core, refresh, 0, width, height, sliver.x,
+                                 sliver.y, sliver.w, sliver.h, 0);
+#else
+    (void)refresh;
+#endif
+}
+
+void presentSecondScreen(App &app, const std::string &capturePath) {
+    if (!app.display.graphicsValid())
+        return;
+    const auto mode = dualMode(app);
+    const bool game = gameActive(app);
+    second_screen::present([&](int width, int height) {
+        glDisable(GL_SCISSOR_TEST);
+        glColorMask(1, 1, 1, 1);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        const unsigned texture = app.display.gameplayTexture();
+        app.mirrorBottom.reset();
+        if (game && app.splitBottom) {
+            const auto &r = *app.splitBottom;
+            second_screen::drawTextureRect(texture, width, height, r.x, r.y, r.w, r.h);
+        } else if (game && mode == DualMode::Stats) {
+            drawSecondScreenStats(app, width, height);
+        } else if (!game && mode != DualMode::Off && app.display.presentationTurns() == 0) {
+            // Menus: mirror the main picture so they can be used by touch here too.
+            const Rect view = app.display.viewport();
+            const double scale =
+                std::min(double(width) / std::max(1, view.w), double(height) / std::max(1, view.h));
+            const int w = int(view.w * scale), h = int(view.h * scale);
+            app.mirrorBottom = Rect{(width - w) / 2, (height - h) / 2, w, h};
+            second_screen::drawTextureRect(texture, width, height, app.mirrorBottom->x,
+                                           app.mirrorBottom->y, w, h);
+        }
+        if (!capturePath.empty()) {
+            std::vector<uint8_t> px(size_t(width) * height * 4);
+            glPixelStorei(GL_PACK_ALIGNMENT, 1);
+            glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+            for (size_t i = 3; i < px.size(); i += 4)
+                px[i] = 255;
+            stbi_flip_vertically_on_write(1);
+            stbi_write_png(capturePath.c_str(), width, height, 4, px.data(), width * 4);
+        }
+    });
+}
+
 void reconfigure(App &app, bool notify = true) {
     if (!app.core)
         return;
@@ -625,6 +790,7 @@ void reconfigure(App &app, bool notify = true) {
     const auto native =
         app.gameId == "title" ? app.launcher.nativeFormat() : app.core->nativeFormat();
 #endif
+    app.display.setViewOverride(splitView(app, w, h, native, ds));
     const bool formatChanged = native != app.nativeFormat;
     const bool changed =
 #ifndef MINO_STANDALONE_GAME
@@ -823,19 +989,6 @@ void setPaused(App &app, bool p) {
             app.core->pause(false);
     }
     app.paused = p;
-}
-
-// Lower screen of a dual-screen device (AYN Thor). For now it mirrors the
-// game's own picture; touches there are drained so they cannot pile up.
-void presentSecondScreen(App &app) {
-    second_screen::takeTouches();
-    if (!app.display.graphicsValid())
-        return;
-    const unsigned texture = app.display.gameplayTexture();
-    const int textureW = app.display.surface().width, textureH = app.display.surface().height;
-    second_screen::present([&](int width, int height) {
-        second_screen::drawTextureFit(texture, textureW, textureH, width, height);
-    });
 }
 
 bool SDLCALL lifecycleWatch(void *userdata, SDL_Event *event) {
@@ -1443,6 +1596,7 @@ int main(int argc, char **argv) {
     if (!app.window || !createContext(app, preferES))
         return 1;
     SDL_GL_SetSwapInterval(1);
+    second_screen::initDesktop(app.window);
 
     if (!app.display.init(app.glES))
         return 1;
@@ -1538,6 +1692,8 @@ int main(int argc, char **argv) {
 #else
             app.core);
 #endif
+        trackSecondScreen(app);
+        forwardSecondScreenTouches(app);
         for (size_t k = 0; k < injectTouches.size(); k++) { // synthetic fingers for --inject-touch
             const InjectedTouch &t = injectTouches[k];
             bool down = frameCount == t.start,
@@ -1980,16 +2136,20 @@ int main(int argc, char **argv) {
                     app.bezel.discardPendingFrame();
             } else
                 app.bezel.update("", {}, 0, false);
-            app.display.backgroundPass(
-                [&](unsigned f, int w, int h, int x, int y, int vw, int vh, int turns) {
-                    app.bezel.setGameplayTexture(app.display.gameplayTexture(),
-                                                 app.display.surface().width,
-                                                 app.display.surface().height);
-                    return app.bezel.draw(f, w, h, x, y, vw, vh, turns, true);
-                });
+            const bool statsBelow = statsOnSecondScreen(app);
+            if (statsBelow)
+                app.display.backgroundPass({});
+            else
+                app.display.backgroundPass(
+                    [&](unsigned f, int w, int h, int x, int y, int vw, int vh, int turns) {
+                        app.bezel.setGameplayTexture(app.display.gameplayTexture(),
+                                                     app.display.surface().width,
+                                                     app.display.surface().height);
+                        return app.bezel.draw(f, w, h, x, y, vw, vh, turns, true);
+                    });
 #endif
 #ifdef MINO_COLLECTION_TITLE
-            if (app.widgetGame)
+            if (app.widgetGame && !statsOnSecondScreen(app))
                 app.display.bezelOverlay(
                     [&](unsigned f, int w, int h, int x, int y, int vw, int vh, int turns) {
                         bool refresh = true;
@@ -2031,7 +2191,9 @@ int main(int argc, char **argv) {
                     screenshot.c_str());
             app.quit = true;
         }
-        presentSecondScreen(app);
+        presentSecondScreen(app, !screenshot.empty() && app.quit && frameCount >= shotFrames
+                                     ? screenshot + ".second.png"
+                                     : std::string());
         SDL_GL_SwapWindow(app.window);
         if (titleFramePeriod) {
             const Uint64 spent = SDL_GetTicksNS() - titleFrameStart;
@@ -2059,6 +2221,7 @@ int main(int argc, char **argv) {
         app.gameOptionsDisplay.shutdown();
 #endif
     app.display.shutdown();
+    second_screen::shutdownDesktop();
     SDL_GL_DestroyContext(app.gl);
     SDL_DestroyWindow(app.window);
     SDL_Quit();

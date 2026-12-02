@@ -4,6 +4,8 @@
 // collects its touches. Everything here is a no-op on other platforms or when
 // no second display is present.
 #pragma once
+struct SDL_Window;
+
 #include <functional>
 #include <vector>
 
@@ -15,8 +17,16 @@ struct Touch {
     float x, y; // 0..1 across the second screen
 };
 
+// Desktop only: if MINO_SECOND_SCREEN=WIDTHxHEIGHT is set, open a second window
+// that stands in for the lower screen (for development and screenshots).
+void initDesktop(SDL_Window *mainWindow);
+void shutdownDesktop();
+
 // True while the second display has a surface to draw into.
 bool available();
+
+// Size of the second display's surface in pixels (false when unavailable).
+bool size(int *width, int *height);
 
 // Makes the second surface current with the app's GL context, calls draw with
 // its size in pixels (default framebuffer bound, viewport set), presents it and
@@ -26,8 +36,9 @@ bool present(const std::function<void(int width, int height)> &draw);
 // Touches received on the second display since the last call.
 std::vector<Touch> takeTouches();
 
-// Draws a texture scaled to fit (letterboxed) inside width x height.
-// The texture is drawn as a framebuffer colour attachment (origin bottom-left).
-void drawTextureFit(unsigned texture, int textureW, int textureH, int width, int height);
+// Draws a framebuffer colour texture (origin bottom-left) into rectangle
+// x, y, w, h of a width x height target, with y measured from the top. The
+// rectangle may extend past the edges.
+void drawTextureRect(unsigned texture, int width, int height, int x, int y, int w, int h);
 
 } // namespace mino::second_screen
