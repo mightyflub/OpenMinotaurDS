@@ -74,8 +74,10 @@ android {
     }
 
     defaultConfig {
-        applicationId "org.minotaurport.collection"
-        if (standaloneGame) applicationId "org.openminotaur.${standaloneGame.replace('-', '')}"
+        // Signed with our own key, so this installs beside upstream OpenMinotaur
+        // rather than trying (and failing) to update it.
+        applicationId "io.github.mightyflub.minotaur"
+        if (standaloneGame) applicationId "io.github.mightyflub.minotaur.${standaloneGame.replace('-', '')}"
         manifestPlaceholders = [appLabel: standaloneGame ? standaloneTitles[standaloneGame] : '@string/app_name',
             appIcon: standaloneGame ? '@drawable/standalone_icon' : '@drawable/ic_launcher']
         minSdk 24

@@ -10,6 +10,7 @@
 #endif
 
 #include <functional>
+#include <optional>
 #include <string>
 
 namespace mino {
@@ -26,6 +27,13 @@ class Display {
     // The launcher owns the optional Minorola texture and shares it with the launch transition.
     bool configure(int windowW, int windowH, NativeFormat native, const DisplaySettings &s,
                    unsigned minorolaTexture = 0);
+
+    // Replace the computed game rectangle (window pixels, top-left origin) on
+    // the next configure(); used to split a tall game across two screens.
+    // Ignored while the game is rotated.
+    void setViewOverride(std::optional<Rect> view) {
+        viewOverride_ = view;
+    }
 
     const SurfaceInfo &surface() const {
         return surface_;
@@ -102,6 +110,7 @@ class Display {
 #endif
     std::string error_;
     Rect view_;
+    std::optional<Rect> viewOverride_;
     int winW_ = 0, winH_ = 0;
     ScreenMode screenMode_ = ScreenMode::HiRes;
     Backdrop backdropMode_ = Backdrop::Colour;

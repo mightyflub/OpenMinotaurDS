@@ -349,6 +349,10 @@ bool Display::configure(int windowW, int windowH, NativeFormat native, const Dis
         layout_ = displayLayout(winW_, winH_, native, fallback);
     } else
         layout_ = displayLayout(winW_, winH_, native, s);
+    if (viewOverride_ && layout_.turns == 0) {
+        layout_.view = *viewOverride_;
+        layout_.minorolaFrame = {};
+    }
     view_ = layout_.view;
     surface_.displayAspect =
         (layout_.turns & 1) ? float(view_.h) / view_.w : float(view_.w) / view_.h;

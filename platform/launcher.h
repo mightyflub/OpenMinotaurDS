@@ -51,6 +51,10 @@ class Launcher final : public Core {
         audio_ = &audio;
     }
     void setPortrait(bool portrait);
+    // A second built-in screen is present (shows the Dual Screen option).
+    void setDualScreen(bool available) {
+        dualScreen_ = available;
+    }
     bool configureDisplay(Display &, int width, int height, const DisplaySettings &);
     unsigned minorolaArtwork();
     void captureHomeEntrance(const SurfaceInfo &);
@@ -374,7 +378,7 @@ class Launcher final : public Core {
     double selectionTime_ = 0;
     Request request_;
     Settings *settings_ = nullptr;
-    bool desktop_ = true, pointer_ = true;
+    bool desktop_ = true, pointer_ = true, dualScreen_ = false;
     int controllers_ = 0;
     std::vector<std::string> resolutions_;
     std::array<Wallpaper, 4> wallpaperPreviews_{};
